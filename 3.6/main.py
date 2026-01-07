@@ -2,6 +2,23 @@
 # ------------------------------------------------------------
 import os
 import sys
+import ctypes
+
+def _enable_high_dpi_awareness():
+    """Evita la sfocatura su Windows con scaling > 100%. Da chiamare PRIMA di creare GUI."""
+    if sys.platform != "win32":
+        return
+    try:
+        # Windows 8.1+ (per-monitor DPI aware)
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            # Fallback (Windows 7/8)
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+_enable_high_dpi_awareness()
 
 # --- Percorso risorse portabile (fix per .exe e .py) ---
 def resource_path(relative_path):
@@ -47,6 +64,21 @@ except Exception:
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
+
+        # --- Auto-scaling DPI (Windows): rende la UI nitida e proporzionata a 100/125/150% ---
+        if sys.platform == "win32":
+            try:
+                self.update_idletasks()
+                hwnd = self.winfo_id()
+                try:
+                    dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)  # Win10+
+                except Exception:
+                    dpi = 96  # fallback
+                scale = max(1.0, min(dpi / 96.0, 2.5))  # clamp ragionevole
+                self.tk.call("tk", "scaling", scale)
+            except Exception:
+                # Se qualcosa va storto, non blocchiamo l'avvio
+                pass
 
         # Titolo
         self.title(APP_NAME)

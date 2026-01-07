@@ -6,10 +6,7 @@ import csv
 import json
 import time
 import threading
-import re
-from dataclasses import dataclass
 from datetime import datetime, timedelta, date
-from calendar import monthrange
 from typing import Optional, List, Tuple, Dict, Any, Callable
 
 import tkinter as tk
@@ -20,6 +17,16 @@ from selenium.webdriver.common.keys import Keys
 
 # ---- Project imports (kept minimal & robust) ----
 from path_utils import DOWNLOAD_DIR  # in your project this exists
+
+from extraction.auto_helpers import (
+    center_window,
+    detect_page_type,
+    fmt_dd_mm,
+    month_range,
+    parse_ddmmyyyy_any,
+    safe_makedirs,
+    sanitize_filename,
+)
 
 try:
     from config import CSV_DELIMITER
@@ -41,90 +48,6 @@ PREN_SEARCH_URL = (
 )
 
 
-# ----------------------------- helpers -----------------------------
-def _safe_makedirs(p: str) -> None:
-    os.makedirs(p, exist_ok=True)
-
-
-def _sanitize_filename(s: str) -> str:
-    bad = '<>:"/\\|?*\n\r\t'
-    for ch in bad:
-        s = s.replace(ch, " ")
-    return " ".join(s.split()).strip()
-
-
-def _parse_ddmmyyyy_any(s: str) -> Optional[date]:
-    s = (s or "").strip()
-    m = re.search(r"(\d{2}[/-]\d{2}[/-]\d{2,4})", s)
-    if not m:
-        return None
-    ds = m.group(1).replace("-", "/")
-    parts = ds.split("/")
-    if len(parts) == 3 and len(parts[2]) == 2:
-        parts[2] = "20" + parts[2]
-        ds = "/".join(parts)
-    try:
-        return datetime.strptime(ds, "%d/%m/%Y").date()
-    except Exception:
-        return None
-
-
-def _fmt_dd_mm(d: date) -> str:
-    return d.strftime("%d_%m")
-
-
-def _month_range(m: int, y: int) -> Tuple[date, date]:
-    last = monthrange(y, m)[1]
-    return date(y, m, 1), date(y, m, last)
-
-
-def _center_window(win: tk.Toplevel) -> None:
-    win.update_idletasks()
-    w = win.winfo_reqwidth()
-    h = win.winfo_reqheight()
-    sw = win.winfo_screenwidth()
-    sh = win.winfo_screenheight()
-    x = int((sw - w) / 2)
-    y = int((sh - h) / 2)
-    win.geometry(f"+{x}+{y}")
-
-
-@dataclass
-class PageDetect:
-    kind: str  # "pren" | "lista" | "unknown"
-    reason: str
-
-
-def detect_page_type(driver) -> PageDetect:
-    # Titles
-    for sel in ["h1", "h2", "h3", ".titoloPanel", ".panel-title", "legend"]:
-        try:
-            for el in driver.find_elements(By.CSS_SELECTOR, sel):
-                txt = (el.text or "").strip().lower()
-                if not txt:
-                    continue
-                if "prenotazione fuori sede" in txt:
-                    return PageDetect("pren", f"title:{sel}")
-                if "revisione veicolo fuori sede" in txt:
-                    return PageDetect("lista", f"title:{sel}")
-        except Exception:
-            pass
-
-    # Pren search button hint
-    try:
-        btns = driver.find_elements(
-            By.XPATH,
-            "//input[(contains(translate(@value,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'ricerca')) and "
-            "(contains(translate(@value,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'pren'))]"
-        )
-        if btns:
-            return PageDetect("pren", "button")
-    except Exception:
-        pass
-
-    return PageDetect("unknown", "no_match")
-
-
 # ----------------------------- AutoTab -----------------------------
 class AutoTab(ttk.Frame):
     """
@@ -141,7 +64,7 @@ class AutoTab(ttk.Frame):
 
         self.base_dir = base_dir or os.getcwd()
         self.download_dir = DOWNLOAD_DIR
-        _safe_makedirs(self.download_dir)
+        safe_makedirs(self.download_dir)
 
         self._stop_event = threading.Event()
         self._worker: Optional[threading.Thread] = None
@@ -363,7 +286,7 @@ class AutoTab(ttk.Frame):
         return new_headers, new_rows
 
     def _write_csv(self, path: str, headers: List[str], rows: List[List[str]]):
-        _safe_makedirs(os.path.dirname(path))
+        safe_makedirs(os.path.dirname(path))
         headers, rows = self._drop_first_empty_col(headers, rows)
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=CSV_DELIMITER)
@@ -534,7 +457,7 @@ class AutoTab(ttk.Frame):
         ttk.Button(btns, text="OK", command=ok).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="Annulla", command=cancel).pack(side="left")
 
-        _center_window(win)
+        center_window(win)
         win.wait_window()
         return res["val"]
 
@@ -766,7 +689,7 @@ class AutoTab(ttk.Frame):
             self.after(0, lambda: messagebox.showerror("Massiva PREN", f"Nessuna UMC trovata per regione: {region}"))
             return
 
-        d0, d1 = _month_range(month, year)
+        d0, d1 = month_range(month, year)
 
         # exclude Sundays
         days: List[date] = []
@@ -876,7 +799,7 @@ class AutoTab(ttk.Frame):
                 self._done += 1
                 self._set_progress(self._done, self._total)
 
-            out_name = _sanitize_filename(f"PREN {umc} {_fmt_dd_mm(d0)} - {_fmt_dd_mm(d1)} {year}.csv")
+            out_name = sanitize_filename(f"PREN {umc} {fmt_dd_mm(d0)} - {fmt_dd_mm(d1)} {year}.csv")
             out_path = os.path.join(self.download_dir, out_name)
             if all_rows:
                 self._write_csv(out_path, headers, all_rows)
@@ -914,13 +837,13 @@ class AutoTab(ttk.Frame):
         if col_idx is not None:
             for r in rows:
                 if col_idx < len(r):
-                    d = _parse_ddmmyyyy_any(r[col_idx])
+                    d = parse_ddmmyyyy_any(r[col_idx])
                     if d:
                         dates.append(d)
 
         if dates:
             dmin, dmax = min(dates), max(dates)
-            name = f"{tipo} {prov} {_fmt_dd_mm(dmin)} - {_fmt_dd_mm(dmax)} {dmax.year}.csv"
+            name = f"{tipo} {prov} {fmt_dd_mm(dmin)} - {fmt_dd_mm(dmax)} {dmax.year}.csv"
         else:
             name = f"{tipo} {prov}.csv"
-        return _sanitize_filename(name)
+        return sanitize_filename(name)
