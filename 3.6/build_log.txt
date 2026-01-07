@@ -1,0 +1,7 @@
+==============================
+BUILD AVVIATO: 30/10/2025 23:39:51,16 
+============================== 
+✅ Icona trovata. 
+Verifica presenza PyInstaller... 
+🔧 Creazione dell'eseguibile... 
+❌ ERRORE durante la creazione dell'eseguibile. 
